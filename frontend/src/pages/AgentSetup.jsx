@@ -1,6 +1,11 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { api, getApiBaseUrl } from '../api';
+
+// Agent installers are hosted on DigitalOcean Spaces CDN in production,
+// e.g. VITE_AGENT_DOWNLOAD_BASE=https://mld-downloads.blr1.cdn.digitaloceanspaces.com/agent
+// Empty = served from this site's own /public folder (local development).
+const AGENT_DOWNLOAD_BASE = (import.meta.env.VITE_AGENT_DOWNLOAD_BASE || '').replace(/\/+$/, '');
 import { isMobileDevice } from '../utils/device';
 
 export default function AgentSetup() {
@@ -129,7 +134,7 @@ export default function AgentSetup() {
       icon: 'bi-windows text-primary',
       badge: 'Win 10 / 11 (.exe Installer)',
       filename: 'MLD-Agent.exe',
-      downloadUrl: '/MLD-Agent.exe',
+      downloadUrl: `/MLD-Agent.exe`,
       fileExt: '.exe',
       trayHelperName: 'Windows Taskbar System Tray',
       trayHelperDesc: 'Look for the MLD Agent icon in the bottom-right corner next to the Windows clock.',
@@ -146,7 +151,7 @@ export default function AgentSetup() {
       icon: 'bi-apple text-dark',
       badge: 'macOS 11+ (.dmg Disk Image)',
       filename: 'MLD-Agent.dmg',
-      downloadUrl: '/MLD-Agent.dmg',
+      downloadUrl: `/MLD-Agent.dmg`,
       fileExt: '.dmg',
       trayHelperName: 'macOS Top Menu Bar',
       trayHelperDesc: 'Once opened, look for "● MLD" in your top menu bar next to the Wi-Fi icon.',
@@ -163,8 +168,8 @@ export default function AgentSetup() {
       icon: 'bi-ubuntu text-danger',
       badge: 'Universal (.AppImage & .deb)',
       filename: 'MLD-Agent.AppImage',
-      downloadUrl: '/MLD-Agent.AppImage',
-      debUrl: '/mld-agent.deb',
+      downloadUrl: `/MLD-Agent.AppImage`,
+      debUrl: `/mld-agent.deb`,
       fileExt: '.AppImage',
       trayHelperName: 'Linux Background Daemon / Systemd',
       trayHelperDesc: 'Runs as a portable AppImage or user systemd service with zero pip dependencies.',

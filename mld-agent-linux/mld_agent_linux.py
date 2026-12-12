@@ -18,7 +18,7 @@ CONFIG_PATH = Path.home() / ".mld_agent.properties"
 
 class LinuxAgentConfig:
     def __init__(self):
-        self.server_url = "https://mld-server.onrender.com"
+        self.server_url = "https://app.meetpulse.com"
         self.uuid = ""
         self.cpat_enabled = False
         self.load()
@@ -34,7 +34,8 @@ class LinuxAgentConfig:
                         continue
                     k, v = line.split("=", 1)
                     k, v = k.strip(), v.strip()
-                    if k == "serverUrl" and v:
+                    if k == "serverUrl" and v and "onrender.com" not in v:
+                        # (configs pointing at the retired Render host keep the new default)
                         self.server_url = v
                     elif k == "uuid":
                         self.uuid = v

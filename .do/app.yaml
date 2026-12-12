@@ -1,0 +1,122 @@
+# DigitalOcean App Platform spec for Meeting Leech Detector (MLD)
+#
+# One app, one domain:
+#   https://app.meetpulse.com/        -> "web"  static React site (free static-site tier)
+#   https://app.meetpulse.com/api/... -> "api"  Java backend container (Basic, 512 MB / 1 vCPU)
+#   https://app.meetpulse.com/download/... -> "api" (redirects to the Spaces CDN installer)
+#
+# Run deploy/set-domain.ps1 to replace app.meetpulse.com with your real domain.
+# Secrets (DATABASE_URL, AGENT_DOWNLOAD_URL) are entered in the control panel, not committed here.
+# Full walkthrough: deploy/DIGITALOCEAN_DEPLOYMENT.md
+
+name: mld
+region: blr
+
+alerts:
+  - rule: DEPLOYMENT_FAILED
+  - rule: DOMAIN_FAILED
+
+domains:
+  - domain: app.meetpulse.com
+    type: PRIMARY
+    minimum_tls_version: "1.2"
+
+ingress:
+  rules:
+    - match:
+        path:
+          prefix: /api
+      component:
+        name: api
+        preserve_path_prefix: true
+    - match:
+        path:
+          prefix: /download
+      component:
+        name: api
+        preserve_path_prefix: true
+    - match:
+        path:
+          prefix: /
+      component:
+        name: web
+
+services:
+  - name: api
+    github:
+      repo: Tirth100/MLD-main
+      branch: main
+      deploy_on_push: true
+    source_dir: /
+    dockerfile_path: Dockerfile
+    http_port: 8080
+    # Must stay at exactly 1: live sessions, alerts and joined participants are held in memory.
+    instance_count: 1
+    instance_size_slug: apps-s-1vcpu-0.5gb
+    health_check:
+      http_path: /api
+      initial_delay_seconds: 30
+      period_seconds: 15
+      timeout_seconds: 5
+      success_threshold: 1
+      failure_threshold: 5
+    alerts:
+      - rule: CPU_UTILIZATION
+        operator: GREATER_THAN
+        value: 80
+        window: TEN_MINUTES
+      - rule: MEM_UTILIZATION
+        operator: GREATER_THAN
+        value: 85
+        window: TEN_MINUTES
+      - rule: RESTART_COUNT
+        operator: GREATER_THAN
+        value: 2
+        window: THIRTY_MINUTES
+    envs:
+      - key: PORT
+        value: "8080"
+        scope: RUN_TIME
+      - key: DATABASE_URL
+        # Paste the connection-POOL string (port 25061) from Databases > mld-db > Connection Pools
+        scope: RUN_TIME
+        type: SECRET
+        value: "REPLACE_IN_CONTROL_PANEL"
+      - key: REQUIRE_DATABASE
+        value: "true"
+        scope: RUN_TIME
+      - key: SEED_DEMO_ACCOUNTS
+        value: "false"
+        scope: RUN_TIME
+      - key: ALLOWED_ORIGINS
+        value: "https://app.meetpulse.com"
+        scope: RUN_TIME
+      - key: GOOGLE_CLIENT_ID
+        value: "117803210601-81apks2hhlv1p4og1g5knp85375r69em.apps.googleusercontent.com"
+        scope: RUN_TIME
+      - key: AGENT_DOWNLOAD_URL
+        # e.g. https://mld-downloads.blr1.cdn.digitaloceanspaces.com/agent/MLD-Agent.exe
+        scope: RUN_TIME
+        value: "REPLACE_IN_CONTROL_PANEL"
+
+static_sites:
+  - name: web
+    github:
+      repo: Tirth100/MLD-main
+      branch: main
+      deploy_on_push: true
+    source_dir: /
+    environment_slug: node-js
+    # vite writes to ./dist (see frontend/vite.config.js). The 78 MB installer in frontend/public
+    # is deleted from the build output: it is served from Spaces CDN instead.
+    build_command: cd frontend && npm ci && npm run build && rm -f ../dist/MLD-Agent.exe
+    output_dir: dist
+    catchall_document: index.html
+    envs:
+      - key: VITE_GOOGLE_CLIENT_ID
+        value: "117803210601-81apks2hhlv1p4og1g5knp85375r69em.apps.googleusercontent.com"
+        scope: BUILD_TIME
+      - key: VITE_AGENT_DOWNLOAD_BASE
+        # Folder on the Spaces CDN that holds MLD-Agent.exe (no trailing slash)
+        value: "https://mld-downloads.blr1.cdn.digitaloceanspaces.com/agent"
+        scope: BUILD_TIME

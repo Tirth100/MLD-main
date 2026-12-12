@@ -5,7 +5,7 @@ import Vision
 
 // MARK: - Configuration Manager
 class AgentConfiguration {
-    var serverUrl: String = "https://mld-server.onrender.com"
+    var serverUrl: String = "https://app.meetpulse.com"
     var uuid: String = ""
     var cpatEnabled: Bool = false
     
@@ -28,7 +28,8 @@ class AgentConfiguration {
             if parts.count == 2 {
                 let key = parts[0].trimmingCharacters(in: .whitespaces)
                 let val = parts[1].trimmingCharacters(in: .whitespaces)
-                if key == "serverUrl" && !val.isEmpty { self.serverUrl = val }
+                // Configs pointing at the retired Render host keep the new default
+                if key == "serverUrl" && !val.isEmpty && !val.contains("onrender.com") { self.serverUrl = val }
                 else if key == "uuid" { self.uuid = val }
                 else if key == "cpatEnabled" { self.cpatEnabled = (val.lowercased() == "true") }
             }

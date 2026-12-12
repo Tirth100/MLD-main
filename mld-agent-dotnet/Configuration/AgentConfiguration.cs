@@ -21,7 +21,7 @@ namespace MldAgent.Configuration
 
         public AgentConfiguration()
         {
-            ServerUrl = "https://mld-server.onrender.com";
+            ServerUrl = "https://app.meetpulse.com";
             Uuid = "";
             Email = "";
             EmployeeName = "Employee";
@@ -61,7 +61,12 @@ namespace MldAgent.Configuration
                                 val = val.Replace("\\:", ":").Replace("\\/", "/").Trim();
                                 if (!val.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && !val.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
                                 {
-                                    val = "https://mld-server.onrender.com";
+                                    val = "https://app.meetpulse.com";
+                                }
+                                // Migrate configs saved by older builds that pointed at the retired Render host
+                                if (val.IndexOf("onrender.com", StringComparison.OrdinalIgnoreCase) >= 0)
+                                {
+                                    val = "https://app.meetpulse.com";
                                 }
                                 config.ServerUrl = val;
                             }

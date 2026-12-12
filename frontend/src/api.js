@@ -1,11 +1,16 @@
 const TIMEOUT_MS = 25000;
 
 export function getApiBaseUrl() {
+    // Explicit override at build time (e.g. VITE_API_BASE_URL=https://app.example.com/api)
+    const configured = import.meta.env.VITE_API_BASE_URL;
+    if (configured) return configured.replace(/\/+$/, '');
+
     const origin = window.location.origin;
     if (!origin || origin === 'null' || origin.startsWith('file:') || origin.includes('localhost') || origin.includes('127.0.0.1')) {
         return 'http://localhost:3000/api';
     }
-    return 'https://mld-server.onrender.com/api';
+    // Production: the website and the API share one domain on DigitalOcean App Platform (/api route)
+    return `${origin}/api`;
 }
 
 async function fetchWithTimeout(resource, options = {}, timeout = TIMEOUT_MS) {

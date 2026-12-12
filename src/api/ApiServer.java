@@ -109,6 +109,8 @@ public class ApiServer {
     }
 
     private HttpServer serverInstance;
+    // Port this server actually listens on (PORT env var, default 3000); used for internal self-calls.
+    private static volatile int listenPort = 3000;
 
     public void startServer() throws IOException {
         int port = 3000;
@@ -131,6 +133,7 @@ public class ApiServer {
     public void startServer(int port) throws IOException {
         HttpServer server = HttpServer.create(new InetSocketAddress(port), 0);
         this.serverInstance = server;
+        listenPort = port;
 
         server.createContext("/", new RootHandler());
         server.createContext("/download/mld-agent", new DownloadAgentHandler());
@@ -255,6 +258,14 @@ public class ApiServer {
                 return;
             }
             try {
+                // In the cloud, the installer lives in DigitalOcean Spaces (CDN): redirect there.
+                String cdnUrl = System.getenv("AGENT_DOWNLOAD_URL");
+                if (cdnUrl != null && !cdnUrl.isBlank()) {
+                    exchange.getResponseHeaders().set("Location", cdnUrl.trim());
+                    exchange.sendResponseHeaders(302, -1);
+                    exchange.close();
+                    return;
+                }
                 java.io.File fileToServe = new java.io.File("MLD-Agent.exe");
                 if (!fileToServe.exists()) {
                     fileToServe = new java.io.File("frontend/public/MLD-Agent.exe");
@@ -266,13 +277,12 @@ public class ApiServer {
                     fileToServe = new java.io.File("MLD-Agent.jar");
                 }
                 if (fileToServe.exists()) {
-                    byte[] bytes = java.nio.file.Files.readAllBytes(fileToServe.toPath());
                     exchange.getResponseHeaders().set("Content-Type", "application/octet-stream");
                     exchange.getResponseHeaders().set("Content-Disposition",
                             "attachment; filename=\"" + fileToServe.getName() + "\"");
-                    exchange.sendResponseHeaders(200, bytes.length);
+                    exchange.sendResponseHeaders(200, fileToServe.length());
                     try (OutputStream os = exchange.getResponseBody()) {
-                        os.write(bytes);
+                        java.nio.file.Files.copy(fileToServe.toPath(), os);
                     }
                 } else {
                     String msg = "MLD Agent executable not found on server.";
@@ -844,14 +854,45 @@ public class ApiServer {
         }
     }
 
+    // Extra browser origins allowed to call the API, from the ALLOWED_ORIGINS env var
+    // (comma separated, e.g. "https://app.example.com,https://www.example.com").
+    private static final java.util.Set<String> EXTRA_ALLOWED_ORIGINS = parseAllowedOrigins(System.getenv("ALLOWED_ORIGINS"));
+
+    private static java.util.Set<String> parseAllowedOrigins(String raw) {
+        java.util.Set<String> set = new java.util.HashSet<>();
+        if (raw != null) {
+            for (String o : raw.split(",")) {
+                String t = o.trim();
+                while (t.endsWith("/")) t = t.substring(0, t.length() - 1);
+                if (!t.isEmpty()) set.add(t);
+            }
+        }
+        return set;
+    }
+
+    /**
+     * Real client IP. Behind DigitalOcean App Platform every request arrives from the platform's
+     * proxy, so the socket address is the same for all users; App Platform puts the caller's IP in
+     * the "do-connecting-ip" header. Fall back to the socket address when running locally.
+     */
+    private static String clientIp(HttpExchange exchange) {
+        String doIp = exchange.getRequestHeaders().getFirst("do-connecting-ip");
+        if (doIp != null && !doIp.isBlank()) {
+            return doIp.trim();
+        }
+        return exchange.getRemoteAddress().getAddress().getHostAddress();
+    }
+
     private void addCorsHeaders(HttpExchange exchange) {
         String origin = exchange.getRequestHeaders().getFirst("Origin");
         String allowedOrigin = "http://localhost:3000"; // default safe fallback
 
         if (origin != null && (origin.equals("http://localhost:3000") ||
+                origin.equals("http://localhost:5173") ||
                 origin.equals("http://localhost:8000") ||
                 origin.equals("https://mld-server.onrender.com") ||
-                origin.equals("https://mld-main.onrender.com"))) {
+                origin.equals("https://mld-main.onrender.com") ||
+                EXTRA_ALLOWED_ORIGINS.contains(origin))) {
             allowedOrigin = origin;
         }
 
@@ -1219,7 +1260,7 @@ public class ApiServer {
                 return;
             }
 
-            String ip = exchange.getRemoteAddress().getAddress().getHostAddress();
+            String ip = clientIp(exchange);
             long now = System.currentTimeMillis();
             if (loginLockouts.containsKey(ip) && now - loginLockouts.get(ip) < 60000) {
                 exchange.sendResponseHeaders(429, -1); // 429 Too Many Requests
@@ -1383,7 +1424,7 @@ public class ApiServer {
             // Fetch aggregated reports via local API call to include remote employees
             String jsonArray = "[]";
             try {
-                URL url = new URL("http://localhost:3000/api/engagement");
+                URL url = new URL("http://localhost:" + listenPort + "/api/engagement");
                 HttpURLConnection con = (HttpURLConnection) url.openConnection();
                 con.setRequestMethod("GET");
                 con.setRequestProperty("Authorization", "Bearer " + token);

@@ -119,7 +119,11 @@ public class DatabaseHelper {
                     jdbcUrl += (jdbcUrl.contains("?") ? "&" : "?") + "sslmode=require";
                 }
 
-                if (jdbcUrl.contains(":6543") && !jdbcUrl.contains("prepareThreshold=")) {
+                // PgBouncer in transaction mode (Supabase :6543, DigitalOcean connection pool :25061)
+                // cannot keep server-side prepared statements between transactions.
+                boolean pooled = jdbcUrl.contains(":6543") || jdbcUrl.contains(":25061")
+                        || "true".equalsIgnoreCase(System.getenv("DB_POOLED"));
+                if (pooled && !jdbcUrl.contains("prepareThreshold=")) {
                     jdbcUrl += "&prepareThreshold=0";
                 }
 
@@ -158,6 +162,12 @@ public class DatabaseHelper {
 
     public static void initializeDatabase() {
         Connection conn = connect();
+        if (conn == null && "true".equalsIgnoreCase(System.getenv("REQUIRE_DATABASE"))) {
+            // Production: never run on the in-memory store (it holds demo accounts and loses all data
+            // on restart). Exit so the platform reports a failed deploy and restarts the container.
+            System.err.println("[Database] FATAL: REQUIRE_DATABASE=true but PostgreSQL is unreachable. Exiting.");
+            System.exit(1);
+        }
         if (conn == null) {
             System.out.println(
                     "[Database] PostgreSQL server not connected. Running with high-performance In-Memory DB mode.");
@@ -232,8 +242,24 @@ public class DatabaseHelper {
             stmt.execute(createSessionsTable);
             stmt.execute(createEngagementLogsTable);
             stmt.execute(createSessionInvitesTable);
+            // notifications is read/written by getNotifications, removeEmployee and Google signup
+            // but was never created, so those calls failed on a fresh database.
+            stmt.execute("CREATE TABLE IF NOT EXISTS notifications ("
+                    + " notification_id SERIAL PRIMARY KEY,"
+                    + " user_id INTEGER REFERENCES users(user_id),"
+                    + " message TEXT NOT NULL,"
+                    + " created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP"
+                    + ");");
             // Add last_heartbeat column if it doesn't exist (safe migration)
             stmt.execute("ALTER TABLE devices ADD COLUMN IF NOT EXISTS last_heartbeat TIMESTAMP;");
+            // Indexes for the hot paths (agent heartbeats/telemetry from 100+ clients)
+            stmt.execute("CREATE INDEX IF NOT EXISTS idx_devices_user_id ON devices(user_id);");
+            stmt.execute("CREATE INDEX IF NOT EXISTS idx_users_org_id ON users(org_id);");
+            stmt.execute("CREATE INDEX IF NOT EXISTS idx_engagement_logs_device ON engagement_logs(device_uuid);");
+            stmt.execute("CREATE INDEX IF NOT EXISTS idx_engagement_logs_session ON engagement_logs(session_code);");
+            stmt.execute("CREATE INDEX IF NOT EXISTS idx_sessions_org_id ON sessions(org_id);");
+            stmt.execute("CREATE INDEX IF NOT EXISTS idx_session_invites_user ON session_invites(user_id);");
+            stmt.execute("CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id);");
             System.out.println("[Database] PostgreSQL tables initialized and ready for user registration.");
         } catch (SQLException e) {
             System.err.println("PostgreSQL initialization failed: " + e.getMessage());
@@ -1318,7 +1344,12 @@ public class DatabaseHelper {
         resetOtpsByEmail.put(safeEmail, new PasswordResetOtp(safeEmail, otp, expiresAt));
         System.out.println("[MLD-AUTH] Generated password reset code for " + safeEmail + ": " + otp);
 
-        return new ForgotPasswordResult(true, "A 6-digit verification code has been sent. It expires in 10 minutes.", otp);
+        // There is no email delivery yet. Handing the code back in the HTTP response lets anyone reset
+        // any account just by knowing its email, so only do it for local/in-memory development or when
+        // explicitly enabled. In production the code is only visible to operators in the server log.
+        boolean exposeOtp = !postgresAvailable || "true".equalsIgnoreCase(System.getenv("EXPOSE_DEV_OTP"));
+        return new ForgotPasswordResult(true, "A 6-digit verification code has been sent. It expires in 10 minutes.",
+                exposeOtp ? otp : null);
     }
 
     public static ResetPasswordResult resetPasswordWithOtp(String email, String otp, String newPassword) {
